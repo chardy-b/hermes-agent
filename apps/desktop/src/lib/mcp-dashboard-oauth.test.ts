@@ -1,7 +1,7 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { setApiRequestConnection, setApiRequestProfile } from '@/api/client'
-import type { McpOAuthFlow } from '@/api/mcp'
 import { requestGatewayForAgent } from '@/store/gateway'
 
 import { completeMcpDesktopOAuth, McpOAuthCancelled } from './mcp-dashboard-oauth'
@@ -72,7 +72,6 @@ afterEach(() => {
   vi.resetAllMocks()
   setApiRequestConnection(null)
   setApiRequestProfile(null)
-  delete document.documentElement.dataset.hermesDesktopHost
 })
 
 describe('Desktop MCP client callback lifecycle', () => {
@@ -148,163 +147,118 @@ describe('Desktop MCP client callback lifecycle', () => {
     expect(rpc.mock.calls.every(call => call[0] === 'remote-gateway' && call[1] === 'origin-profile')).toBe(true)
     expect(api).not.toHaveBeenCalled()
   })
-})
 
-function browserPopup() {
-  const popupDocument = document.implementation.createHTMLDocument('OAuth')
-  const replace = vi.fn()
-  const close = vi.fn()
-
-  const popup = {
-    closed: false,
-    close,
-    document: popupDocument,
-    location: { replace },
-    opener: window
-  } as unknown as Window
-
-  return { close, popup, popupDocument, replace }
-}
-
-describe('browser-hosted MCP OAuth lifecycle', () => {
-  it('reserves and hardens a blank popup synchronously, then keeps the captured scope through completion', async () => {
-    document.documentElement.dataset.hermesDesktopHost = 'browser'
-    const { popup, popupDocument, replace } = browserPopup()
-    const open = vi.spyOn(window, 'open').mockReturnValue(popup)
-    const post = deferred<McpOAuthFlow>()
-
-    const api = vi.fn(async request => {
-      if (request.method === 'POST') {
-        return post.promise
+  it('uses a local backend-owned pinned loopback callback without relaying to the native listener', async () => {
+    const { bridge, openExternal, rpc } = harness()
+    const pinnedRedirectUri = 'http://localhost:8765/callback'
+    setApiRequestConnection('local')
+    rpc.mockImplementation(async (_connection, _profile, method) => {
+      if (method.endsWith('.start')) {
+        return {
+          ...started,
+          auth_url: `https://idp.example/authorize?state=expected&redirect_uri=${encodeURIComponent(pinnedRedirectUri)}`
+        }
       }
 
-      return { flow_id: 'flow/one', server_name: 'reports/quarterly', status: 'approved', authorization_url: authUrl, error: null, tools }
-    })
-
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
-
-    const action = completeMcpDesktopOAuth({
-      serverName: 'reports/quarterly',
-      profile: { connectionId: 'cloud-one', profile: 'finance' },
-      sleep: async () => {}
-    })
-
-    expect(open).toHaveBeenCalledWith('', '_blank')
-    expect(open.mock.calls[0]).toHaveLength(2)
-    expect(popup.opener).toBeNull()
-    expect(popupDocument.head.querySelector('meta[name="referrer"]')?.getAttribute('content')).toBe('no-referrer')
-    expect(api).toHaveBeenCalledTimes(1)
-    expect(replace).not.toHaveBeenCalled()
-
-    post.resolve({ ...started, flow_id: 'flow/one', server_name: 'reports/quarterly', status: 'authorization_required', authorization_url: authUrl, error: null })
-    await expect(action).resolves.toMatchObject({ status: 'approved', tools })
-    expect(replace).toHaveBeenCalledWith(authUrl)
-    expect(api).toHaveBeenNthCalledWith(1, {
-      connectionId: 'cloud-one', profile: 'finance', priority: 'foreground',
-      path: '/api/mcp/servers/reports%2Fquarterly/auth', method: 'POST', timeoutMs: 60_000
-    })
-    expect(api).toHaveBeenNthCalledWith(2, {
-      connectionId: 'cloud-one', profile: 'finance', priority: 'foreground',
-      path: '/api/mcp/oauth/flows/flow%2Fone', timeoutMs: 60_000
-    })
-  })
-
-  it('continues polling after COOP severs the popup proxy and preserves the HTTPS callback', async () => {
-    document.documentElement.dataset.hermesDesktopHost = 'browser'
-    const { popup, replace, close } = browserPopup()
-    Object.defineProperty(popup, 'closed', { get: () => true })
-    vi.spyOn(window, 'open').mockReturnValue(popup)
-    const httpsAuth = `https://idp.example/authorize?redirect_uri=${encodeURIComponent('https://dashboard.example/desktop/api/mcp/oauth/callback')}`
-    let polls = 0
-
-    const api = vi.fn(async request => {
-      if (request.method === 'POST') {
-        return { flow_id: 'coop-flow', authorization_url: httpsAuth, status: 'authorization_required' }
-      }
-
-      return { flow_id: 'coop-flow', status: ++polls === 1 ? 'pending' : 'approved', tools }
-    })
-
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
-    const rpc = vi.mocked(requestGatewayForAgent)
-    await expect(completeMcpDesktopOAuth({ serverName: 'reports', sleep: async () => {} })).resolves.toMatchObject({ status: 'approved', tools })
-    expect(polls).toBe(2)
-    expect(replace).toHaveBeenCalledWith(httpsAuth)
-    expect(close).not.toHaveBeenCalled()
-    expect(rpc).not.toHaveBeenCalled()
-  })
-
-  it('deletes the original profile flow on profile change even when popup cleanup throws', async () => {
-    document.documentElement.dataset.hermesDesktopHost = 'browser'
-    const { popup, close } = browserPopup()
-    close.mockImplementation(() => { throw new DOMException('Severed proxy', 'SecurityError') })
-    vi.spyOn(window, 'open').mockReturnValue(popup)
-    setApiRequestConnection('original-gateway')
-    setApiRequestProfile('original-profile')
-    let cancelled = false
-
-    const api = vi.fn(async request => {
-      if (request.method === 'POST') {
-        return { flow_id: 'owned-flow', authorization_url: authUrl, status: 'authorization_required' }
-      }
-
-      if (request.method !== 'DELETE') {
-        setApiRequestConnection('new-gateway')
-        setApiRequestProfile('new-profile')
-        cancelled = true
-      }
-
-      return { status: 'pending' }
-    })
-
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
-    await expect(completeMcpDesktopOAuth({ serverName: 'reports', cancelled: () => cancelled })).rejects.toBeInstanceOf(McpOAuthCancelled)
-    expect(api).toHaveBeenLastCalledWith({
-      connectionId: 'original-gateway', profile: 'original-profile',
-      path: '/api/mcp/oauth/flows/owned-flow', method: 'DELETE', timeoutMs: 60_000
-    })
-    expect(api.mock.calls.every(([request]) => request.connectionId === 'original-gateway' && request.profile === 'original-profile')).toBe(true)
-  })
-
-  it('treats a null open result as blocked without retrying with noopener features', async () => {
-    document.documentElement.dataset.hermesDesktopHost = 'browser'
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    const api = vi.fn()
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
-
-    await expect(completeMcpDesktopOAuth({ serverName: 'reports' })).rejects.toThrow('allow popups')
-    expect(open).toHaveBeenCalledOnce()
-    expect(open.mock.calls[0]).toHaveLength(2)
-    expect(api).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    ['cancelled after start', authUrl, true, McpOAuthCancelled],
-    ['javascript authorization URL', 'javascript:document.cookie', false, Error],
-    ['data authorization URL', 'data:text/html,credential', false, Error]
-  ])('closes and deletes the flow when %s', async (_case, authorizationUrl, cancelAfterStart, expectedError) => {
-    document.documentElement.dataset.hermesDesktopHost = 'browser'
-    const { close, popup, replace } = browserPopup()
-    vi.spyOn(window, 'open').mockReturnValue(popup)
-    let cancelled = false
-
-    const api = vi.fn(async request => {
-      if (request.method === 'POST') {
-        cancelled = cancelAfterStart
-
-        return { flow_id: 'flow unsafe', server_name: 'reports', status: 'authorization_required', authorization_url: authorizationUrl, error: null }
+      if (method.endsWith('.poll')) {
+        return { ok: true, status: 'approved', tools }
       }
 
       return { ok: true }
     })
 
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
-
-    await expect(completeMcpDesktopOAuth({ serverName: 'reports', cancelled: () => cancelled })).rejects.toBeInstanceOf(expectedError)
-    expect(replace).not.toHaveBeenCalled()
-    expect(close).toHaveBeenCalledOnce()
-    expect(api).toHaveBeenLastCalledWith({
-      path: '/api/mcp/oauth/flows/flow%20unsafe', method: 'DELETE', timeoutMs: 60_000
+    await expect(completeMcpDesktopOAuth({ serverName: 'reports', sleep: async () => {} })).resolves.toMatchObject({
+      status: 'approved',
+      tools
     })
+
+    expect(openExternal).toHaveBeenCalledOnce()
+    expect(bridge.wait).not.toHaveBeenCalled()
+    expect(bridge.cancel).toHaveBeenCalledWith('listener-1')
+    expect(bridge.cancel.mock.invocationCallOrder[0]).toBeLessThan(openExternal.mock.invocationCallOrder[0])
+  })
+
+  it('opens no browser when the pinned sign-in is cancelled while the unused listener is released', async () => {
+    const { bridge, openExternal, rpc } = harness()
+    let cancelled = false
+    setApiRequestConnection('local')
+    setApiRequestProfile('origin-profile')
+    bridge.cancel.mockImplementation(async () => {
+      cancelled = true
+
+      return true
+    })
+    rpc.mockImplementation(async (_connection, _profile, method) => {
+      if (method.endsWith('.start')) {
+        return { ...started, auth_url: 'https://idp.example/authorize?redirect_uri=http://localhost:8765/callback' }
+      }
+
+      return { ok: true }
+    })
+
+    const action = completeMcpDesktopOAuth({ serverName: 'reports', cancelled: () => cancelled })
+
+    await expect(action).rejects.toBeInstanceOf(McpOAuthCancelled)
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(rpc).toHaveBeenCalledWith(
+      'local',
+      'origin-profile',
+      'mcp.servers.oauth.cancel',
+      { name: 'reports', session_id: 'flow-1' },
+      60_000
+    )
+  })
+
+  it.each([
+    ['remote-gateway', undefined],
+    ['local', 'remote']
+  ])(
+    'names the backend-host login for a pinned callback on a %s connection whose profile routes %s',
+    async (connectionId, profileMode) => {
+      const { bridge, openExternal, rpc } = harness()
+      const getConnectionConfig = vi.fn(async () => ({ mode: profileMode ?? 'local' }))
+      Object.assign(window.hermesDesktop, { getConnectionConfig })
+      setApiRequestConnection(connectionId)
+      setApiRequestProfile('research')
+      rpc.mockImplementation(async (_connection, _profile, method) => {
+        if (method.endsWith('.start')) {
+          return { ...started, auth_url: 'https://idp.example/authorize?redirect_uri=http://localhost:8765/callback' }
+        }
+
+        return { ok: true }
+      })
+
+      const action = completeMcpDesktopOAuth({ serverName: 'reports', sleep: async () => {} })
+
+      await expect(action).rejects.toThrow('Run `hermes --profile research mcp login reports` on that machine')
+      expect(openExternal).not.toHaveBeenCalled()
+      expect(bridge.cancel).toHaveBeenCalledWith('listener-1')
+      expect(rpc).toHaveBeenCalledWith(
+        connectionId,
+        'research',
+        'mcp.servers.oauth.cancel',
+        { name: 'reports', session_id: 'flow-1' },
+        60_000
+      )
+    }
+  )
+
+  it('HADESK-136: reports browser-accurate copy in Webapp mode and keeps Desktop copy natively when mcpOauth is absent', async () => {
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: {} })
+    setApiRequestConnection('remote-gateway')
+
+    await expect(completeMcpDesktopOAuth({ serverName: 'reports', sleep: async () => {} })).rejects.toThrow(
+      'Update Hermes Desktop to support MCP OAuth callbacks.'
+    )
+
+    document.documentElement.dataset.hermesDesktopHost = 'browser'
+
+    try {
+      await expect(completeMcpDesktopOAuth({ serverName: 'reports', sleep: async () => {} })).rejects.toThrow(
+        'MCP sign-in from a browser on another device is not supported yet.'
+      )
+    } finally {
+      delete document.documentElement.dataset.hermesDesktopHost
+    }
   })
 })

@@ -11,8 +11,11 @@ from types import SimpleNamespace
 import pytest
 
 from gateway.session_context import clear_session_vars, set_session_vars
-from tools import approval as A
-from tools import approval_context, approval_detection, approval_explain, approval_smart
+from approval import context as approval_context
+from approval import gate as A
+from approval import smart as approval_smart
+from approval.detection import patterns as approval_detection
+from tools import approval_explain
 
 SESSION = "explain-gate-session"
 KEY = "explain-test-danger"

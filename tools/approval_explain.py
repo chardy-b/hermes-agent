@@ -15,9 +15,9 @@ import logging
 import re
 import secrets
 import threading
-from tools import approval_context as _ctx
+from approval import context as _ctx
 
-logger = logging.getLogger("tools.approval")
+logger = logging.getLogger("approval.gate")
 
 MAX_INPUT_CHARS = 6000
 MAX_OUTPUT_CHARS = 700
@@ -121,7 +121,7 @@ def explain_for_prompt(text: str, *, kind: str) -> dict | None:
     total = previewed = 0
     try:
         from agent.redact import redact_sensitive_text
-        from tools.approval_smart import _verdict_reasoning
+        from approval.smart import _verdict_reasoning
 
         # Redact the whole text, then cut: a secret straddling the cut would otherwise leave a prefix behind.
         safe = redact_sensitive_text(str(text or ""), force=True)
@@ -153,7 +153,7 @@ def explain_for_prompt(text: str, *, kind: str) -> dict | None:
 
 def _runs_remote_script(command: str) -> bool:
     """Whether the command executes downloaded code. Deterministic, so the model cannot omit or be talked out of it."""
-    from tools.approval_detection import REMOTE_EXECUTION_DESCRIPTIONS, detect_dangerous_command
+    from approval.detection.patterns import REMOTE_EXECUTION_DESCRIPTIONS, detect_dangerous_command
     try:
         return detect_dangerous_command(str(command or ""))[2] in REMOTE_EXECUTION_DESCRIPTIONS
     except Exception:  # health: allow BLE001 -- the caveat is advisory; a detector failure must not turn a good explanation into "unavailable"

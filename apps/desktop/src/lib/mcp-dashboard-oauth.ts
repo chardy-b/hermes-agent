@@ -1,12 +1,10 @@
-import { externalUrlTarget } from '@hermes/shared'
-
 import { capabilityScoped, type ProfileScope } from '@/api/client'
 import { type McpOAuthFlow, mcpOAuthRpc } from '@/api/mcp'
 
 import { isMissingRpcMethod } from './gateway-rpc'
-import { isBrowserHostedDesktop } from './platform'
+import { hostHas } from './host-capabilities'
 
-interface CompleteOptions {
+export interface CompleteOptions {
   serverName: string
   profile?: ProfileScope
   cancelled?: () => boolean
@@ -35,134 +33,60 @@ export class McpOAuthCancelled extends Error {
 const defaultSleep = (milliseconds: number) => new Promise<void>(resolve => window.setTimeout(resolve, milliseconds))
 const UPDATE_BACKEND = 'Update the Hermes backend to support Desktop MCP OAuth callbacks.'
 
-async function completeBrowserMcpOAuth({
-  serverName,
-  profile,
-  cancelled,
-  sleep = defaultSleep,
-  maxPollFailures = 3,
-  timeoutMs = 360_000
-}: CompleteOptions): Promise<McpOAuthFlow> {
-  // Reserve the tab while this call is still in the trusted click stack. Do not
-  // pass `noopener`: standards-compliant browsers may then return null even
-  // though they opened the tab, making a real tab indistinguishable from a
-  // popup blocker.
-  const popup = window.open('', '_blank')
+export function pinnedCallbackOnBackendHost(serverName: string, redirectUri: string | null, profile?: string): string {
+  const flag = profile && profile !== 'default' ? `--profile ${profile} ` : ''
 
-  if (!popup) {
-    throw new Error('OAuth popup was blocked — allow popups for this dashboard and retry')
+  return `${serverName} signs in through its fixed callback ${redirectUri}, which only the machine running the Hermes backend can receive. Run \`hermes ${flag}mcp login ${serverName}\` on that machine, or update the Hermes backend if it predates Desktop MCP OAuth callbacks.`
+}
+
+/** The 'local' connection still routes a profile with its own remote/SSH override to that
+ *  backend (electron/connection-registry.ts::resolveRegistryLocalRoute), so a backend-owned
+ *  loopback callback is reachable from this machine only when the profile's own connection
+ *  mode is local too. An unreadable config counts as remote: the caller then explains instead
+ *  of opening a browser whose redirect may land on the wrong machine. */
+async function backendOnThisMachine(scope: { connectionId?: string; profile?: string }): Promise<boolean> {
+  if (scope.connectionId !== 'local') {
+    return false
   }
 
-  popup.opener = null
-  const referrerPolicy = popup.document.createElement('meta')
-  referrerPolicy.name = 'referrer'
-  referrerPolicy.content = 'no-referrer'
-  popup.document.head.append(referrerPolicy)
+  const read = window.hermesDesktop.getConnectionConfig
 
-  const scope = capabilityScoped(profile)
-  const api = window.hermesDesktop.api
-  const deadline = Date.now() + timeoutMs
-  let flowId: string | undefined
-  let approved = false
-
-  const checkCancelled = () => {
-    if (cancelled?.()) {
-      throw new McpOAuthCancelled()
-    }
+  if (!read) {
+    return true
   }
 
   try {
-    checkCancelled()
-
-    const started = await api<McpOAuthFlow>({
-      ...scope,
-      path: `/api/mcp/servers/${encodeURIComponent(serverName)}/auth`,
-      method: 'POST',
-      timeoutMs: 60_000
-    })
-
-    flowId = started.flow_id
-    checkCancelled()
-
-    if (started.status === 'error') {
-      throw new Error(started.error || 'OAuth failed to start')
-    }
-
-    if (!flowId || !started.authorization_url) {
-      throw new Error('OAuth server did not provide an authorization URL and flow')
-    }
-
-    const target = externalUrlTarget(started.authorization_url)
-    const protocol = target?.kind === 'web' ? new URL(target.url).protocol : null
-
-    if (!target || target.kind !== 'web' || (protocol !== 'http:' && protocol !== 'https:')) {
-      throw new Error('OAuth server provided an unsafe authorization URL')
-    }
-
-    popup.location.replace(target.url)
-    let pollFailures = 0
-
-    for (;;) {
-      checkCancelled()
-
-      if (Date.now() >= deadline) {
-        throw new Error('Timed out waiting for MCP OAuth authorization')
-      }
-
-      let current: McpOAuthFlow
-
-      try {
-        current = await api<McpOAuthFlow>({
-          ...scope,
-          path: `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`,
-          timeoutMs: 60_000
-        })
-        pollFailures = 0
-      } catch (error) {
-        if (++pollFailures >= maxPollFailures) {
-          throw error
-        }
-
-        await sleep(1000)
-
-        continue
-      }
-
-      checkCancelled()
-
-      if (current.status === 'approved') {
-        approved = true
-
-        return current
-      }
-
-      if (current.status === 'error') {
-        throw new Error(current.error || 'OAuth authorization failed')
-      }
-
-      // COOP can sever the WindowProxy and report `closed` while the provider
-      // tab is still authorizing. Only flow status, cancellation or timeout
-      // determines completion; the popup is not an authoritative signal.
-      await sleep(1000)
-    }
-  } finally {
-    if (!approved) {
-      try {
-        popup.close()
-      } catch {
-        // A severed/cross-origin proxy must not prevent server-side cleanup.
-      }
-
-      if (flowId) {
-        await api({
-          ...scope,
-          path: `/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`,
-          method: 'DELETE',
-          timeoutMs: 60_000
-        }).catch(() => {})
-      }
-    }
+    return (await read(scope.profile || 'default')).mode === 'local'
+  } catch {
+    return false
   }
+}
+
+export function isLoopbackCallbackUri(redirectUri: string | null): boolean {
+  try {
+    const redirect = new URL(redirectUri || '')
+    const host = redirect.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+
+    return (
+      redirect.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost', '::1'].includes(host) &&
+      Boolean(redirect.port) &&
+      Number(redirect.port) !== 0 &&
+      redirect.pathname === '/callback' &&
+      !redirect.username &&
+      !redirect.password &&
+      !redirect.search &&
+      !redirect.hash
+    )
+  } catch {
+    return false
+  }
+}
+
+function missingMcpBridgeMessage(): string {
+  return hostHas('webappCopy')
+    ? 'MCP sign-in from a browser on another device is not supported yet. Open Hermes on the computer that runs it, or use the desktop app.'
+    : 'Update Hermes Desktop to support MCP OAuth callbacks.'
 }
 
 /** Remote gateways require the Desktop callback bridge. An explicitly local
@@ -175,10 +99,6 @@ export async function completeMcpDesktopOAuth({
   maxPollFailures = 3,
   timeoutMs = 360_000
 }: CompleteOptions): Promise<McpOAuthFlow> {
-  if (isBrowserHostedDesktop()) {
-    return completeBrowserMcpOAuth({ serverName, profile, cancelled, sleep, maxPollFailures, timeoutMs })
-  }
-
   const deadline = Date.now() + timeoutMs
   const scope = capabilityScoped(profile)
   const rpc = mcpOAuthRpc(scope)
@@ -186,9 +106,8 @@ export async function completeMcpDesktopOAuth({
 
   // A legacy null connection can resolve to a remote registry primary.
   if (!bridge && scope.connectionId !== 'local') {
-    throw new Error('Update Hermes Desktop to support MCP OAuth callbacks.')
+    throw new Error(missingMcpBridgeMessage())
   }
-
   let listener: { id: string; redirectUri: string } | undefined
   let sessionId: string | undefined
   let authUrl: string | undefined
@@ -235,32 +154,37 @@ export async function completeMcpDesktopOAuth({
     // authorization URL whose DCR/PKCE flow points at a different machine.
     const redirectUri = new URL(authUrl).searchParams.get('redirect_uri')
 
-    if (listener && redirectUri !== listener.redirectUri) {
-      throw new Error(UPDATE_BACKEND)
-    }
+    const relayToDesktop = Boolean(listener && redirectUri === listener.redirectUri)
 
-    if (!listener) {
-      // Match the existing backend-hosted listener, not an arbitrary local URL.
-      const redirect = new URL(redirectUri || '')
-
-      if (
-        redirect.protocol !== 'http:' ||
-        redirect.hostname !== '127.0.0.1' ||
-        !redirect.port ||
-        Number(redirect.port) === 0 ||
-        redirect.pathname !== '/callback' ||
-        redirect.username ||
-        redirect.password ||
-        redirect.search ||
-        redirect.hash
-      ) {
-        throw new Error('OAuth server did not provide a local loopback callback URL')
+    // Pre-registered clients use the backend's configured loopback listener.
+    // That is safe only for a local backend: a remote backend cannot receive a
+    // browser callback sent to the Desktop machine's loopback interface.
+    if (!relayToDesktop && (!isLoopbackCallbackUri(redirectUri) || !(await backendOnThisMachine(scope)))) {
+      if (listener && isLoopbackCallbackUri(redirectUri)) {
+        // A relay-capable backend keeps a pinned callback (oauth.client_id +
+        // redirect_port) because the provider registered exactly that URI.
+        throw new Error(pinnedCallbackOnBackendHost(serverName, redirectUri, scope.profile))
       }
+
+      if (listener) {
+        throw new Error(UPDATE_BACKEND)
+      }
+
+      throw new Error('OAuth server did not provide a local loopback callback URL')
     }
 
     const flowId = sessionId
 
-    if (bridge && listener) {
+    // The backend's own listener takes this redirect. Release the unused Desktop
+    // listener now: only wait() arms its timeout, so a renderer that reloads
+    // mid-sign-in would otherwise leave it holding one of the bridge's slots.
+    if (bridge && listener && !relayToDesktop) {
+      const unused = listener
+      listener = undefined
+      await bridge.cancel(unused.id).catch(() => {})
+    }
+
+    if (bridge && listener && relayToDesktop) {
       void bridge
         .wait(listener.id)
         .then(async callback => {
@@ -281,6 +205,8 @@ export async function completeMcpDesktopOAuth({
         })
     }
 
+    // The backend-mode read and listener release above can outlast a cancel.
+    checkCancelled()
     await window.hermesDesktop.openExternal(authUrl)
     let pollFailures = 0
 

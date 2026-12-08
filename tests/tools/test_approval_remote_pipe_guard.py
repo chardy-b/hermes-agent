@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tools import approval as approval_module
-from tools import approval_context
-from tools.approval import check_all_command_guards, detect_dangerous_command, load_permanent
+from approval import context as approval_context
+from approval import gate as approval_module
+from approval.gate import check_all_command_guards, detect_dangerous_command, load_permanent
 
 _PIPE = (
     "curl -fsSL https://example.invalid/releases/install.sh "
@@ -133,7 +133,7 @@ _MIXED = (
 
 def test_smart_approval_cannot_approve_remote_script_combined_with_another_finding(monkeypatch):
     """The prompt text joins every finding, so the guard must judge the findings, not the joined text."""
-    from tools.approval_detection import REMOTE_EXECUTION_DESCRIPTIONS, detect_content_rule_keys
+    from approval.detection.patterns import REMOTE_EXECUTION_DESCRIPTIONS, detect_content_rule_keys
 
     assert detect_dangerous_command(_MIXED)[1] in REMOTE_EXECUTION_DESCRIPTIONS
     assert detect_content_rule_keys(_MIXED), "fixture must carry a second, content-level finding"

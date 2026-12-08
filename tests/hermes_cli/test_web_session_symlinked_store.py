@@ -10,7 +10,8 @@ from fastapi import HTTPException
 from gateway import session_authorities as _session_authorities
 from gateway import session_contract as _session_contract
 from hermes_cli import web_server_sessions
-import hermes_state
+import hermes_constants
+from persistence_assembly import profile_scope, store_location
 
 
 def _request(authority, runner=None):
@@ -44,16 +45,17 @@ def _stub_runtime_modules(monkeypatch, home):
 
 def test_mutation_guard_accepts_the_authority_for_a_symlinked_store(tmp_path, monkeypatch):
     home, target = _relocated_store(tmp_path)
-    authority = SimpleNamespace(profile_id=str(home), db=SimpleNamespace(db_path=home / 'state.db'))
+    authority = SimpleNamespace(profile_id=str(home), persistence=SimpleNamespace(scope=profile_scope(home=home)))
     request = _request(authority)
     _stub_runtime_modules(monkeypatch, home)
-    monkeypatch.setattr(hermes_state, '_default_db_path', lambda: home / 'state.db')
+    monkeypatch.setattr(hermes_constants, 'get_hermes_home', lambda: home)
 
     owner, actor = web_server_sessions._session_mutation_context(request, None)
 
     assert owner is authority
     assert actor.profile_id == str(home)
     assert (home / 'state.db').resolve() == target
+    assert store_location(authority.persistence.scope).resolve() == target
 
 
 def test_mutation_guard_rejects_an_unregistered_profile_aliasing_the_launch_store(tmp_path, monkeypatch):
@@ -63,7 +65,7 @@ def test_mutation_guard_rejects_an_unregistered_profile_aliasing_the_launch_stor
     parked = tmp_path / 'profiles' / 'parked'
     parked.mkdir(parents=True)
     (parked / 'state.db').symlink_to(target)
-    authority = SimpleNamespace(profile_id=str(launch), db=SimpleNamespace(db_path=launch / 'state.db'))
+    authority = SimpleNamespace(profile_id=str(launch), persistence=SimpleNamespace(scope=profile_scope(home=launch)))
     registry = SessionAuthorities(launch, multiplexed=True)
     registry.add(launch, authority, name='default')
     runner = SimpleNamespace(session_authorities=registry, session_authority=authority)
@@ -82,7 +84,7 @@ def test_standalone_mutation_guard_rejects_another_home_aliasing_the_launch_stor
     other = tmp_path / 'other'
     other.mkdir()
     (other / 'state.db').symlink_to(target)
-    authority = SimpleNamespace(profile_id=str(launch), db=SimpleNamespace(db_path=launch / 'state.db'))
+    authority = SimpleNamespace(profile_id=str(launch), persistence=SimpleNamespace(scope=profile_scope(home=launch)))
     request = _request(authority)
     _stub_runtime_modules(monkeypatch, other)
 
@@ -98,10 +100,11 @@ def test_mutation_guard_rejects_an_authority_for_a_different_store(tmp_path, mon
     foreign = tmp_path / 'foreign' / 'state.db'
     foreign.parent.mkdir()
     foreign.touch()
-    authority = SimpleNamespace(profile_id=str(foreign.parent), db=SimpleNamespace(db_path=foreign))
+    authority = SimpleNamespace(
+        profile_id=str(foreign.parent), persistence=SimpleNamespace(scope=profile_scope(home=foreign.parent)))
     request = _request(authority)
     _stub_runtime_modules(monkeypatch, home)
-    monkeypatch.setattr(hermes_state, '_default_db_path', lambda: home / 'state.db')
+    monkeypatch.setattr(hermes_constants, 'get_hermes_home', lambda: home)
 
     with pytest.raises(HTTPException) as exc:
         web_server_sessions._session_mutation_context(request, None)

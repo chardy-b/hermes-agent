@@ -17,8 +17,14 @@ def relocated_profile(tmp_path, monkeypatch):
     home = root / 'profiles' / 'teo'
     foreign = root / 'profiles' / 'other'
     target = tmp_path / 'hermes-state' / 'teo' / 'state.db'
+    from persistence_assembly import open_persistence, profile_scope
+
     for directory in (home, foreign, target.parent):
         directory.mkdir(parents=True)
+    # Upstream v1.0.0 refuses dangling state.db symlinks; initialize the relocated store first,
+    # matching an operator moving an existing state.db onto another volume.
+    with open_persistence(profile_scope(home=target.parent), eager=True):
+        pass
     (home / 'state.db').symlink_to(target)
     (root / '.env').write_text('OPENAI_API_KEY=launch-only-test-key\n')
     (home / '.env').write_text('OPENAI_API_KEY=teo-only-test-key\n')
@@ -38,15 +44,17 @@ def relocated_profile(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_cron_owner_lookup_uses_profile_even_when_store_is_relocated(relocated_profile):
     from gateway import session_cron
-    from hermes_state_registry import acquire
+    from persistence_assembly import open_persistence, profile_scope, store_location
 
     root, home, target = relocated_profile
-    with acquire(home / 'state.db') as db:
-        authority = SimpleNamespace(profile_id=str(home), db=db)
+    with open_persistence(profile_scope(home=home), eager=True) as store:
+        authority = SimpleNamespace(profile_id=str(home), persistence=store)
         session_cron.bind_owner(authority)
         try:
             assert (home / 'state.db').resolve() == target
-            assert db.db_path == target
+            assert store_location(store.scope).resolve() == target
+            assert target.exists()
+            assert store.scope.profile_dir == home.resolve()
             owner = session_cron.owner_for_home(home)
             assert owner == (authority, asyncio.get_running_loop())
             assert session_cron.owner_for_home(target.parent) is None
@@ -79,9 +87,8 @@ async def test_cron_execution_and_child_keep_canonical_profile_home(relocated_pr
     from gateway.session_authority import LiveSession, SessionAuthority
     from gateway.session_contract import SessionRef
     from hermes_constants import get_hermes_home
-    from hermes_state_registry import acquire
-    from hermes_state_runtime import begin_runtime_epoch
-    from tools.environments.local import build_subprocess_env, strip_launch_profile_env
+    from persistence_assembly import open_persistence, profile_scope, store_location
+    from terminal_backends.local import build_subprocess_env, strip_launch_profile_env
 
     root, home, target = relocated_profile
     seen = {}
@@ -100,18 +107,20 @@ async def test_cron_execution_and_child_keep_canonical_profile_home(relocated_pr
         return True, 'document', 'answer', None
 
     monkeypatch.setattr(scheduler, 'run_job', run_job)
-    with acquire(home / 'state.db') as db:
+    with open_persistence(profile_scope(home=home), eager=True) as store:
         authority = SessionAuthority(SimpleNamespace(_draining=False), profile_id=str(home),
-                                     instance_id='test', db=db,
-                                     epoch=begin_runtime_epoch(db, instance_id='test'))
+                                     instance_id='test', persistence=store,
+                                     epoch=store.runtime.begin_epoch(instance_id='test'))
         authority.sessions['s'] = LiveSession(SimpleNamespace(user_id='cron-owner'), 'route')
         row = {'payload': {'text': ''}, 'request_id': 'cron:job:fire',
-               'principal_id': 'cron-owner', 'admission_id': 'admission'}
+               'principal_id': 'cron-owner', 'admission_id': 'admission',
+               'owner_epoch': authority.epoch, 'generation': 1}
         policy = SimpleNamespace(request_json=json.dumps({
             'extra_prompt': None, 'request_id': row['request_id'], 'cron_job': {'id': 'job'}}))
         assert await session_cron.execute(authority, SessionRef(str(home), 's'), row, policy) == 'answer'
         assert authority.pending_results['admission']['result']['completed'] is True
-        assert db.db_path == target
+        assert store_location(store.scope).resolve() == target
+        assert target.exists()
     assert seen == {
         'home': home, 'key': 'teo-only-test-key', 'env_home': str(home), 'env_key': None,
         'child': {'home': str(home), 'root': str(root), 'matches': True, 'foreign_matches': False,
