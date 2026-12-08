@@ -15,7 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests.waiting import wait_until
-from tools import approval_context, approval_explain
+from approval import context as approval_context
+from tools import approval_explain
 
 FAKE_TOKEN = "ghp_" + "X" * 36
 

@@ -1,2 +1,2 @@
 kvnloo
-# upstream commit 22dc293f2a; GitHub linked author
+# PR #159834 cron discovery salvage (bare noreply form)

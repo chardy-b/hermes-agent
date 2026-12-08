@@ -41,7 +41,7 @@ def register(ctx):
     ctx.register_login_backend(KeePassBackend())
 ```
 
-The backend stays off until the user turns it on for the profile:
+The backend stays off until the user turns it on for the agent:
 
 ```yaml
 vault:
@@ -49,8 +49,8 @@ vault:
     enabled: true   # exactly true; installed code is never enabled automatically
 ```
 
-Construct the backend without fetching credentials or reading profile state, and read the active
-profile's configuration lazily. Registration is profile-scoped and removed when the plugin unloads.
+Construct the backend without fetching credentials or reading agent state, and read the active
+agent's configuration lazily. Registration is agent-scoped and removed when the plugin unloads.
 
 ## Who can register a backend
 
@@ -83,7 +83,7 @@ hold however the plugin implements its class:
 | **Own namespace only** | Your handles are `<name>:…`. Hermes decides ownership from the registered name, so it never calls your `owns()` and never passes you a `vault_…` (Hermes vault), `op:…`, `bw:…` or another plugin's handle. Items your `list_items()` returns with an id outside your namespace are dropped, and a `get_meta()` answer whose id is not the requested handle is ignored. |
 | **Handle in, value out** | `list_items()` gets no arguments; `get_meta()`, `resolve_password()`, `resolve_otp()` and `resolve_secret()` get your handle and nothing else. You never receive the page, the CDP/browser session, the task, other vault entries, or decrypted values from any other backend. |
 | **No master-password prompt** | Hermes' unlock prompt is reserved for built-in managers. A backend with `needs_unlock = True` is refused at registration, and a plugin backend is never offered the `unlock` action, so the user is never asked to type a master password into a dialog a plugin labelled. Authenticate through your manager's own agent, session or OS keychain. |
-| **Reserved namespaces** | The names `local`, `onepassword`, `bitwarden`, `vault`, `op` and `bw`, and any prefix inside a built-in prefix (`vault_x:`), are refused. So is a name another plugin already holds in the profile: no backend, built-in or plugin, can be replaced or shadowed. `name` and `prefix` must be plain string attributes, not properties, and the class may not override `__getattribute__` or `__class__`: Hermes judges the registration without running your code. |
+| **Reserved namespaces** | The names `local`, `onepassword`, `bitwarden`, `vault`, `op` and `bw`, and any prefix inside a built-in prefix (`vault_x:`), are refused. So is a name another plugin already holds in the agent: no backend, built-in or plugin, can be replaced or shadowed. `name` and `prefix` must be plain string attributes, not properties, and the class may not override `__getattribute__` or `__class__`: Hermes judges the registration without running your code. |
 | **Off by default** | Only `vault.<name>.enabled: true` turns a backend on. |
 | **In-process only** | `ctx.register_login_backend` is refused under `plugins.isolation: host`, because `fill_context()` is a server-local context manager. |
 | **Same fill path** | Plugin items (passwords and automatic one-time codes) go through the same exact-origin pre-check, in-page origin re-assertion, supervisor CDP secret evaluation (never argv) and payment confirmation as built-in items. |
@@ -112,3 +112,40 @@ failed. A fill lock does not serialize unrelated browser navigation.
 Raise exceptions with fixed diagnostics. Hermes discards your exception text, but your own logs may
 still record it, so never put credential values or secret-manager response bodies in it. Never expose
 a model-facing tool that returns a password: it would bypass every rule above.
+
+## Browser page backends
+
+A plugin browser that has no CDP endpoint (Camofox talks to its own REST server) cannot be reached by
+the vault's supervisor, so `browser_vault` would refuse every fill with "Could not determine the
+current page origin". Such a plugin registers an `agent.browser_page_backend.BrowserPageBackend`:
+
+```python
+from agent.browser_page_backend import BrowserPageBackend
+
+
+class MyBrowserPages(BrowserPageBackend):
+    name = "mybrowser"
+
+    def has_page(self, task_id: str) -> bool:
+        ...  # True when this task already has a live tab here; never open one to answer
+
+    def evaluate(self, task_id: str, expression: str, *, secret: bool):
+        ...  # run the script on that tab and return its value; raise on failure
+
+
+def register(ctx):
+    if hasattr(ctx, "register_browser_page_backend"):  # older cores lack the seam
+        ctx.register_browser_page_backend(MyBrowserPages())
+```
+
+When `has_page(task_id)` is true, the vault reads the page origin, inspects the form and writes the
+password through `evaluate` instead of CDP. Everything else stays core's: the exact-origin pre-check
+and in-page re-check, payment confirmation, the Bot Desktop takeover check, redaction of the filled
+value. A secret-bearing script (`secret=True`) arrives wrapped so a page exception is answered in-page,
+and any failure on that path is reported with fixed text, so your exception never reaches the model.
+Send a secret script only over a transport that keeps it out of argv and off the network in clear text
+(loopback or HTTPS), never follow a redirect with it, and never log it.
+
+The provenance rule above applies here too (bundled, or catalog `verified`/`official` at its pin),
+and the registration is refused under `plugins.isolation: host`, because the fill script carries the
+credential and must stay in the Hermes process.

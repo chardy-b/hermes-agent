@@ -46,7 +46,7 @@ async def handle_claude_login(runner, event, args):
     with runner._profile_scope_for_source(source):
         from hermes_constants import get_hermes_home
         from hermes_cli.config_effective import load_user_config_effective
-        from tools.environments.local import served_profile_child_env
+        from terminal_backends.local import served_profile_child_env
         home = str(get_hermes_home())
         owner = (home, id(adapter), str(source.chat_id), str(source.user_id))
         live = getattr(runner, "_claude_login_attempt", None)

@@ -33,5 +33,11 @@
     "noUncheckedSideEffectImports": true
   },
   "include": ["src", "../apps/shared/src"],
-  "exclude": ["../apps/shared/src/**/*.test.ts", "../apps/shared/src/**/*.test.tsx"]
+  // Node-only shared modules (the gateway client) and shared Vitest specs;
+  // this browser app never imports them.
+  "exclude": [
+    "../apps/shared/src/node",
+    "../apps/shared/src/**/*.test.ts",
+    "../apps/shared/src/**/*.test.tsx"
+  ]
 }

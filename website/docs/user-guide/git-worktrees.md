@@ -202,7 +202,7 @@ later. A clean tree whose commits are pushed is removed without asking.
 
 Every repository Hermes creates a worktree in (`hermes -w`, `/worktree new`,
 subagent worktree isolation, the desktop app's git pane) is recorded in
-`<HERMES_HOME>/worktree_repos.json` for the active profile. At `hermes -w`
+`<HERMES_HOME>/worktree_repos.json` for the active agent. At `hermes -w`
 startup and every 6 hours from the cron ticker, Hermes sweeps each of those
 repositories' `.worktrees/`:
 
@@ -258,6 +258,9 @@ worktrees:
   archive_max_file_mb: 50      # untracked files above this are not archived; their tree is kept
   archive_retention_days: 30   # 0 keeps archives forever
   max_total_gb: 0              # optional budget for idle trees; oldest are archived + removed first
+  install_state_retention_days: 14  # dependency state of a missing checkout outside .worktrees/ and
+                               # the data root, unused this long, is reclaimed; 0 keeps it forever.
+                               # Read from the root profile's config: its profiles share installs/
 ```
 
 There is no limit on how many trees may exist: hundreds of parallel subagents
@@ -282,4 +285,4 @@ This combination gives you:
 
 ## Developing the UI surfaces across worktrees
 
-The TypeScript surfaces (`ui-tui/`, `apps/desktop/`) each need a `node_modules`, which a fresh `npm ci` per worktree duplicates across every branch. If you hack on the TUI or desktop app from multiple worktrees, see [TUI & Desktop from Worktrees](../developer-guide/worktree-ui-dev.md) for the `htui` / `hgui` helpers that share one install by symlink.
+The TypeScript surfaces (`ui-tui/`, `apps/desktop/`) each need a `node_modules`, which a fresh `pnpm install` per worktree repeats for every branch. If you hack on the TUI or desktop app from multiple worktrees, see [TUI & Desktop from Worktrees](../developer-guide/worktree-ui-dev.md) for the `htui` / `hgui` helpers that share one install by symlink.

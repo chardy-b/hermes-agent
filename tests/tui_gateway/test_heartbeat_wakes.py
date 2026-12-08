@@ -26,8 +26,8 @@ DELEGATION = {"type": "async_delegation", "delegation_id": "d1", "session_key": 
 @pytest.fixture
 def surface(monkeypatch):
     submits: list = []
-    monkeypatch.setattr("tools.async_delegation.claim_event_delivery", lambda evt, consumer: "claimed")
-    monkeypatch.setattr("tools.async_delegation.complete_event_delivery", lambda *a, **k: None)
+    monkeypatch.setattr("agent.subagents.background.claim_event_delivery", lambda evt, consumer: "claimed")
+    monkeypatch.setattr("agent.subagents.background.complete_event_delivery", lambda *a, **k: None)
     monkeypatch.setattr(server, "_run_prompt_submit", lambda rid, sid, session, text, **kw: submits.append((text, kw)))
     monkeypatch.setattr(server, "_emit", lambda *a, **k: None)
     monkeypatch.setattr(server, "_session_owns_notification_event", lambda sid, session, evt: True)
@@ -74,7 +74,7 @@ def test_off_mutes_process_wakes_but_subagent_results_still_land(surface, tmp_pa
 
 
 def test_tui_direct_path_drops_only_exact_known_exited_heartbeats(monkeypatch, surface):
-    import tools.process_registry as pr
+    import terminal_backends.process_registry as pr
 
     registry = pr.ProcessRegistry()
     live = pr.ProcessSession(id="proc_live_exact", command="build")
