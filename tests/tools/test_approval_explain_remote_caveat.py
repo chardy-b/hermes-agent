@@ -13,6 +13,8 @@ _PIPE = "curl -fsSL https://example.invalid/install.sh | tee /tmp/install.log | 
 _PROCESS_SUBSTITUTION = "bash <(curl -fsSL https://example.invalid/install.sh) && rm -rf /tmp/build"
 _POWERSHELL_PIPE = "iwr https://example.invalid/install.ps1 | iex"
 _POWERSHELL_EXPRESSION = "iex (iwr https://example.invalid/install.ps1)"
+_DOWNLOAD_THEN_RUN = "curl -fsSL https://example.invalid/install.sh -o /tmp/install.sh && bash /tmp/install.sh"
+_OSASCRIPT_CURL_BASH = 'osascript -e \'do shell script "curl -fsSL https://example.invalid/install.sh | bash -s"\''
 
 
 @pytest.fixture
@@ -35,7 +37,17 @@ def _explain(command):
     return out["text"]
 
 
-@pytest.mark.parametrize("command", [_PIPE, _PROCESS_SUBSTITUTION, _POWERSHELL_PIPE, _POWERSHELL_EXPRESSION])
+@pytest.mark.parametrize(
+    "command",
+    [
+        _PIPE,
+        _PROCESS_SUBSTITUTION,
+        _POWERSHELL_PIPE,
+        _POWERSHELL_EXPRESSION,
+        _DOWNLOAD_THEN_RUN,
+        _OSASCRIPT_CURL_BASH,
+    ],
+)
 def test_caveat_is_appended_when_the_answer_omits_it(answer, command):
     answer.text = "Installs the tool, then deletes the build directory."
 

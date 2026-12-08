@@ -850,7 +850,7 @@ def test_gateway_drain_retains_and_formats_overflow_events():
 
 
 def test_gateway_direct_drain_drops_only_exact_known_exited_heartbeats(monkeypatch):
-    import tools.process_registry as pr
+    import terminal_backends.process_registry as pr
     from gateway.run import _drain_gateway_watch_events
 
     registry = pr.ProcessRegistry()

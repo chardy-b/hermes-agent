@@ -74,7 +74,7 @@ def test_off_mutes_process_wakes_but_subagent_results_still_land(surface, tmp_pa
 
 
 def test_tui_direct_path_drops_only_exact_known_exited_heartbeats(monkeypatch, surface):
-    import tools.process_registry as pr
+    import terminal_backends.process_registry as pr
 
     registry = pr.ProcessRegistry()
     live = pr.ProcessSession(id="proc_live_exact", command="build")

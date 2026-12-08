@@ -871,6 +871,7 @@ DANGEROUS_PATTERNS_COMPILED = [
 # on an approval of generic "recursive delete".
 REMOTE_EXECUTION_DESCRIPTIONS = frozenset({
     _PIPE_REMOTE_TO_SHELL_DESCRIPTION,
+    _DOWNLOAD_THEN_RUN_DESCRIPTION,
     "execute remote script via process substitution",
     "execute remote content via command substitution",
     "pipe remote content to PowerShell (iwr | iex)",
@@ -1879,4 +1880,14 @@ def detect_content_rule_keys(command: str) -> list[str]:
     except (_parser_budget.ParserBudgetExceeded, RecursionError):
         # Safe only because the hardline scan walks every variant under an equal budget, so it ran
         # out too, and the gates then require a one-shot approval for the whole command (pinned).
+        return []
+
+
+def detect_remote_execution_keys(command: str) -> list[str]:
+    """Pattern keys of every remote-execution rule (``REMOTE_EXECUTION_DESCRIPTIONS``) the command
+    matches, even when an earlier manual-only rule such as ``osascript`` leads ``detect_dangerous_command``."""
+    try:
+        with _parser_budget.parser_budget(command):
+            return list(dict.fromkeys(_iter_dangerous_descriptions(command, only=REMOTE_EXECUTION_DESCRIPTIONS)))
+    except (_parser_budget.ParserBudgetExceeded, RecursionError):
         return []

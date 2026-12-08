@@ -3311,6 +3311,18 @@ approvals:
     APPROVE docker compose restarts in ~/deploys — they are routine here.
 ```
 
+### Plain-English approval explanations
+
+`approvals.explain` (default `false`) attaches an optional plain-English summary of a flagged command or script to gateway approval prompts. It is opt-in because generating the summary sends the redacted command or script (up to 6,000 characters, framed inside a per-call untrusted delimiter) to the `auxiliary.approval` model, which `manual` mode otherwise never contacts. The summary is advisory display text only — approval verdicts, buttons, scopes, and timeouts never read it — and its output is redacted again, flattened to plain text, and capped at 700 characters. Commands that execute downloaded or remote code automatically include a deterministic caveat noting that the downloaded script's behavior is unknown unless reviewed.
+
+`approvals.explain_timeout` (default `8`) sets the wall-clock deadline in seconds (clamped to `1`–`30`, including auxiliary concurrency queue wait) for generating the explanation. If the model call times out, errors, or returns an oversize answer, the prompt degrades cleanly to unavailable without blocking approval:
+
+```yaml
+approvals:
+  explain: false         # opt-in plain-English summary via auxiliary.approval
+  explain_timeout: 8     # wall-clock deadline in seconds (1-30)
+```
+
 
 ## Checkpoints
 

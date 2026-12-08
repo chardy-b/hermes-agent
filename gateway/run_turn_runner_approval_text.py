@@ -41,18 +41,30 @@ def _cutting_text_prompt(adapter: Any, chat_id: str, command: str, description: 
     LINE has no ``MAX_MESSAGE_LENGTH``, so its 4096 default is used: conservative, never cut."""
     from gateway.platforms.base import fit_prefix
     from gateway.platforms.base_exec_approval import (
-        approval_timeout_seconds, code_fence, ea_explanation_text, ea_header_text, fit_fenced, ea_reason_label_text,
-        format_approval_deadline_line)
+        _EA_MIN_PREVIEW, approval_timeout_seconds, code_fence, ea_explanation_parts, ea_explanation_text,
+        ea_header_text, fit_fenced, ea_reason_label_text, format_approval_deadline_line)
     limit = adapter.max_message_length_for_chat(chat_id)
     measure = adapter.message_len_fn_for_chat(chat_id)
     heading = t("gateway.exec_approval.smart_deny_heading") if smart_denied else f"⚠️ **{ea_header_text()}**"
     explanation_block = ea_explanation_text(explanation)
 
-    def prompt(choices: list[str], notice: str, shown: str, fence: str) -> str:
+    def fit_exp(max_units: int) -> str:
+        if not explanation_block or max_units <= 0:
+            return ""
+        if measure(explanation_block) <= max_units:
+            return explanation_block
+        parts = ea_explanation_parts(explanation)
+        if parts is None:
+            return ""
+        label, body = parts
+        body_cap = max_units - measure(f"{label}: ...\n\n")
+        return f"{label}: {fit_prefix(body, body_cap, measure)}\n\n" if body_cap > 0 else ""
+
+    def prompt(choices: list[str], notice: str, shown: str, fence: str, exp_block: str = explanation_block) -> str:
         instructions = (t("gateway.exec_approval.text_choice_joiner").join(choices[:-1])
                         + t("gateway.exec_approval.text_choice_last", choice=choices[-1])) if choices[1:] else f"{choices[0]}.\n"
         return (f"{heading}\n\n{instructions}{notice}{format_approval_deadline_line(approval_timeout_seconds())}"
-                f"\n\n{ea_reason_label_text()}: {description}\n{explanation_block}{fence}\n{shown}\n{fence}")
+                f"\n\n{ea_reason_label_text()}: {description}\n{exp_block}{fence}\n{shown}\n{fence}")
 
     choices = [t("gateway.exec_approval.text_choice_once", prefix=prefix)]
     if not smart_denied and allow_session:
@@ -60,17 +72,24 @@ def _cutting_text_prompt(adapter: Any, chat_id: str, command: str, description: 
         if allow_permanent:
             choices.append(t("gateway.exec_approval.text_choice_always", prefix=prefix))
     choices.append(t("gateway.exec_approval.text_choice_deny", prefix=prefix))
-    full = prompt(choices, "", command, code_fence(command))
-    if measure(full) <= limit:
-        return full, False
+    full_fence = code_fence(command)
+    full_bare = prompt(choices, "", command, full_fence, "")
+    if measure(full_bare) <= limit:
+        full = prompt(choices, "", command, full_fence, fit_exp(limit - measure(full_bare)))
+        return (full if measure(full) <= limit else full_bare), False
     deny = [t("gateway.exec_approval.text_choice_deny", prefix=prefix)]
     # The whole command fits beside Deny alone but not beside every choice: say so, not "shortened".
-    whole = prompt(deny, t("gateway.exec_approval.text_prompt_deny_only") + "\n", command, code_fence(command))
-    if measure(whole) <= limit:
-        return whole, True
+    deny_notice = t("gateway.exec_approval.text_prompt_deny_only") + "\n"
+    whole_bare = prompt(deny, deny_notice, command, full_fence, "")
+    if measure(whole_bare) <= limit:
+        whole = prompt(deny, deny_notice, command, full_fence, fit_exp(limit - measure(whole_bare)))
+        return (whole if measure(whole) <= limit else whole_bare), True
     notice = t("gateway.exec_approval.truncated_deny_only", total=len(command)) + "\n"
+    # Reserve room for a readable command preview before keeping advisory explanation text, mirroring
+    # render_exec_approval: a long explanation must shrink or drop rather than crowd out the command.
+    exp = fit_exp(limit - measure(prompt(deny, notice, "", "```", "")) - _EA_MIN_PREVIEW - measure("..."))
     # The fence is sized from the shortened command, so it always closes within the cut; the budget stays
     # under the whole command so the "shortened" notice is never shown beside the full text.
     shown, fence = fit_fenced(command, lambda fence: fit_prefix(command, max(0, min(
-        measure(command) - 1, limit - measure(prompt(deny, notice, "", fence)) - measure("..."))), measure))
-    return prompt(deny, notice, shown, fence), True
+        measure(command) - 1, limit - measure(prompt(deny, notice, "", fence, exp)) - measure("..."))), measure))
+    return prompt(deny, notice, shown, fence, exp), True

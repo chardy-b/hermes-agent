@@ -153,8 +153,8 @@ def explain_for_prompt(text: str, *, kind: str) -> dict | None:
 
 def _runs_remote_script(command: str) -> bool:
     """Whether the command executes downloaded code. Deterministic, so the model cannot omit or be talked out of it."""
-    from approval.detection.patterns import REMOTE_EXECUTION_DESCRIPTIONS, detect_dangerous_command
+    from approval.detection.patterns import detect_remote_execution_keys
     try:
-        return detect_dangerous_command(str(command or ""))[2] in REMOTE_EXECUTION_DESCRIPTIONS
+        return bool(detect_remote_execution_keys(str(command or "")))
     except Exception:  # health: allow BLE001 -- the caveat is advisory; a detector failure must not turn a good explanation into "unavailable"
         return False

@@ -168,3 +168,36 @@ def test_turn_runner_without_explanation_calls_the_card_exactly_as_before():
         assert "explanation" not in seen
 
     asyncio.run(exercise())
+
+
+def test_cutting_text_prompt_budgets_explanation_so_command_is_never_crowded_out():
+    """On a tight cutting adapter, a long advisory explanation shrinks or drops instead of crowding out the command."""
+    from gateway.run_turn_runner_approval_text import _cutting_text_prompt
+
+    class TightCuttingAdapter:
+        splits_long_messages = False
+
+        def max_message_length_for_chat(self, _chat_id):
+            return 500
+
+        def message_len_fn_for_chat(self, _chat_id):
+            return len
+
+    adapter = TightCuttingAdapter()
+    long_explanation = {**OK, "text": "Explains the operation in detail. " * 20}  # 680 chars
+
+    short_cmd = "rm -rf /tmp/build-artifacts"
+    text, deny_only = _cutting_text_prompt(
+        adapter, "c", short_cmd, "recursive delete", "/", explanation=long_explanation
+    )
+    assert len(text) <= 500
+    assert deny_only is False
+    assert short_cmd in text
+
+    long_cmd = "rm -rf " + "a" * 600
+    text_long, deny_only_long = _cutting_text_prompt(
+        adapter, "c", long_cmd, "recursive delete", "/", explanation=long_explanation
+    )
+    assert len(text_long) <= 500
+    assert deny_only_long is True
+    assert "rm -rf aaaaaaaaaa" in text_long

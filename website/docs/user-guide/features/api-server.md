@@ -861,6 +861,29 @@ The API server limits how many agent runs may execute at once across the endpoin
 
 Each stored `/v1/responses` snapshot embeds the full cumulative conversation history (that is what `previous_response_id` and `conversation` chaining replay), including every tool output verbatim. A conversation with a few large tool outputs can therefore make a single `response_store.db` write several hundred KB. Set `gateway.api_server.history_tool_output_max_chars` (default **0** = store verbatim) to cap each tool output and each string tool-call argument in the **stored** history at that many characters; anything longer is cut to the head plus a `...[N more chars]` marker. User and assistant text is never touched, and the `response.completed` payload and incremental SSE events are unaffected. Because the stored history is what the model sees on the next chained turn, enabling the cap also trims what the model is replayed — leave it at 0 if your workflow needs complete tool outputs across turns.
 
+### Companion pairing routes
+
+Contract-backed Android companion routes (`/companion/v1/*` for pairing invitations, credential refresh, device/session management, and authenticated WebSocket events) are disabled by default and configured under `gateway.api_server.companion`:
+
+```yaml
+gateway:
+  api_server:
+    companion:
+      enabled: false                  # opt in to mount /companion/v1/* routes
+      gateway_origin: ""              # exact canonical HTTPS origin (e.g. https://hermes.example.com)
+      invitation_ttl_seconds: 300     # pairing invitation lifetime in seconds (1-300)
+      operator_scopes: []             # explicit scopes granted to API_SERVER_KEY operator calls
+      trusted_loopback_proxy: false   # allow loopback TLS-terminating reverse proxy on the same host
+```
+
+| Key | Default | What it controls |
+|---|---|---|
+| `gateway.api_server.companion.enabled` | `false` | Enables the `/companion/v1/*` routes on the API server. Routes stay disabled if any companion setting fails validation; secrets continue to use `API_SERVER_KEY` in `.env` and are never stored in `config.yaml`. |
+| `gateway.api_server.companion.gateway_origin` | `""` | Exact externally visible canonical HTTPS RFC 6454 origin (lowercase `https://host[:port]` with no trailing path, query, fragment, or default `:443`). Required when `enabled: true`; bound into pairing invitations and proof-of-possession (`htu`) verification. |
+| `gateway.api_server.companion.invitation_ttl_seconds` | `300` | Lifetime in seconds for newly issued pairing invitations. Must be an integer from `1` to `300`. |
+| `gateway.api_server.companion.operator_scopes` | `[]` | Explicit policy scopes granted to the API-server operator principal (`API_SERVER_KEY`). Supported scopes: `companion.pairing.create`, `companion.devices.read`, `companion.devices.revoke`, `companion.sessions.read`, and `companion.sessions.revoke`. Empty by default. |
+| `gateway.api_server.companion.trusted_loopback_proxy` | `false` | Opt in only when HTTPS terminates at a reverse proxy on the same host and the API server remains loopback-bound (`127.0.0.1`, `::1`, or `localhost`). Verified against the socket peer address rather than `X-Forwarded-*` headers, so plaintext public listeners are still rejected. |
+
 ## Security Headers
 
 All responses include security headers:
