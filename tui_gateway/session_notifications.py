@@ -706,8 +706,10 @@ def _notif_handle_event(sid, session, evt, emitted, registry, fmt, deferred, com
     if not owned and _notification_event_requires_owner(evt) and not _session_owns_notification_event(sid, session, evt):
         _notif_unowned_event(sid, evt, deferred)
         return True
-    if registry.heartbeat_process_exited(evt):
-        return True
+    if evt_type == "heartbeat":
+        from agent.completion_notices.rendering import is_heartbeat_process_exited
+        if is_heartbeat_process_exited(registry, evt):
+            return True
     if evt_type == "completion" and registry.is_completion_consumed(evt.get("session_id", "")):
         return True
     text = fmt(evt)

@@ -2874,6 +2874,7 @@ def _format_gateway_process_notification(evt: dict) -> str | None:
 def _drain_gateway_watch_events(completion_queue) -> list[dict]:
     """Drain gateway-owned watch events without spinning on requeued events.
     Foreign events requeued inside ``while not queue.empty()`` never terminate: detach, then requeue."""
+    from agent.completion_notices.rendering import is_heartbeat_process_exited
     from terminal_backends.hosted_scope import event_visible
     from terminal_backends.process_registry import process_registry
     watch_events: list[dict] = []
@@ -2888,7 +2889,7 @@ def _drain_gateway_watch_events(completion_queue) -> list[dict]:
             requeue.append(evt)  # hosted: only its own scope may deliver it; async_delegation: its own watcher does
         elif (evt_type in {"watch_match", "watch_disabled", "watch_overflow_tripped", "watch_overflow_released",
                            "heartbeat"}
-              and not process_registry.heartbeat_process_exited(evt)):
+              and not is_heartbeat_process_exited(process_registry, evt)):
             watch_events.append(evt)
         # else: process completion events are handled by the watcher task
     for evt in requeue:

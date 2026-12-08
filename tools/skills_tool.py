@@ -337,7 +337,8 @@ def _skill_catalog(
     full decoded SKILL.md character count without changing catalog resolution."""
     from agent.skill_utils import (
         TIER_PROJECT, is_disabled_entry, iter_project_skill_files, iter_skill_index_files, resolve_skill_catalog)
-    cache_key = ("with_disabled" if skip_disabled else "filtered", include_hidden, include_character_count)
+    base_key = ("with_disabled" if skip_disabled else "filtered", include_hidden)
+    cache_key = (*base_key, "character_count") if include_character_count else base_key
     disabled = set() if skip_disabled else _get_disabled_skill_names()
     roots, _ = skill_search_dirs()
     signature = _skills_scan_signature([d for _t, d in roots], disabled)

@@ -15,6 +15,18 @@ _DONE = ("completed", "success")
 _REASON_STATUS = {"lost": "marked lost because the process backend disappeared"}
 
 
+def is_heartbeat_process_exited(registry, evt: dict) -> bool:
+    """True only when *evt* is a heartbeat and *registry* reports its exact owner exited.
+
+    Skips non-heartbeat events and fails open for registry doubles without
+    ``heartbeat_process_exited``.
+    """
+    if evt.get("type") != "heartbeat":
+        return False
+    check = getattr(registry, "heartbeat_process_exited", None)
+    return bool(check(evt)) if callable(check) else False
+
+
 class ProcessNotificationMixin:
     def drain_notifications(
         self, session_key: str = "", owns_event=None, *, skip_poll_observed: bool = True,
@@ -32,7 +44,7 @@ class ProcessNotificationMixin:
             if not self._owns_event(evt, session_key, owns_event, is_delegation):
                 requeue.append(evt)
                 continue
-            if self.heartbeat_process_exited(evt):
+            if is_heartbeat_process_exited(self, evt):
                 continue
             event_session_id = evt.get("session_id", "")
             if evt.get("type") == "completion" and self._drain_should_skip(
