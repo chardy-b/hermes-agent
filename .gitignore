@@ -331,8 +331,6 @@ infografico/
 # interrupted; consumed by launch-time recovery. Never commit it (was tracked
 # by accident via 3a69e34702, removed in the #72002 salvage).
 .lazy-refresh-incomplete
-# WIL-47 local execution evidence
-.wil-47-execution-ledger.md
 .skills_prompt_snapshot.json
 
 # Disposable profile created by scripts/probe_active_session_exclusivity.py

@@ -2053,8 +2053,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "unmanaged_idle_exit_seconds": 600,  # client-auto-started gateway only; 0 disables
         # Disabled until a phone-reachable HTTPS reverse proxy is configured.
         "claude_oauth": {"public_url": "", "port": 8769},
-        # Seconds to let a SIGTERM-interrupted gateway agent unwind before adapter/database
-        # teardown. Keep short so service-manager shutdowns don't exhaust their stop budget.
+        # Seconds a SIGTERM-interrupted agent unwinds before teardown (short: service stop budgets).
         "signal_interrupt_grace_timeout": 1,
         "service_install_choice": None,  # null | install | decline; never authorizes ordinary launch installation.
         # Durable delivery-obligation ledger: final responses are recorded in state.db around the
@@ -2202,7 +2201,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 # same host and the API server itself remains loopback-bound.
                 "trusted_loopback_proxy": False,
             },
-            # Cap stored tool output/arguments in cumulative Responses history. 0 = uncapped.
+            # Cap (chars) on each tool output and tool-call argument string in the stored
+            # /v1/responses conversation history used for previous_response_id chaining. The
+            # stored history is cumulative, so a few large tool outputs can make one
+            # response_store.db write several hundred KB. 0 = store tool outputs verbatim
+            # (default: the capped text is what the model is replayed on the next turn).
             "history_tool_output_max_chars": 0,
         },
     },

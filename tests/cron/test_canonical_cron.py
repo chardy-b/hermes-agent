@@ -31,8 +31,7 @@ def test_owner_ticker_uses_direct_admission_without_loopback(monkeypatch):
     import threading
 
     async def probe():
-        authority = SimpleNamespace(profile_id=str(get_hermes_home()),
-                                    db=SimpleNamespace(db_path=str(get_hermes_home() / 'state.db')),
+        authority = SimpleNamespace(db=SimpleNamespace(db_path=str(get_hermes_home() / 'state.db')),
                                     persistence=storage_handle(get_hermes_home()))
         session_cron.bind_owner(authority)
         calls = []
